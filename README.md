@@ -35,3 +35,8 @@ flowchart TB
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
 
 MIT · Hire via https://github.com/marchikx/marchikx/issues/new?template=hire.md
+
+## Soak check: flaky receiver
+
+`npx vitest run tests/flakyReceiver.soak.test.ts` sends 100 webhooks to a receiver that rejects every third call with 503.
+Measured result: 149 calls, 49 rejected, **100 of 100 delivered, 0 duplicates, 0 in dead-letter**. Turning retries off makes the test fail.
