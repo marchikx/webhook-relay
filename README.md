@@ -25,13 +25,13 @@ flowchart TB
   W -->|max attempts| DLQ[Dead letter]
 ```
 
-## Tradeoffs (honest)
+## Tradeoffs
 
 | Choice | Why |
 |--------|-----|
 | Lease fencing on deliver/fail | Stale workers cannot flip status after reclaim |
 | Optional `hmacSecret` on `processOnce` | Signed outbound when you need it |
-| At-least-once delivery | Receivers dedupe on the `x-webhook-id` header (stable across retries) |
+| At-least-once delivery | Receivers dedupe on the delivery id: `x-nonce` when HMAC is on (covered by the signature), `x-webhook-id` otherwise. Both stay the same across retries; see `examples/express-relay.ts` |
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
 
 ## Failure notes
@@ -45,4 +45,4 @@ MIT · Hire via https://github.com/marchikx/marchikx/issues/new?template=hire.md
 ## Soak check: flaky receiver
 
 `npx vitest run tests/flakyReceiver.soak.test.ts` sends 100 webhooks to a receiver that rejects every third call with 503.
-Measured result: 149 calls, 49 rejected, **100 of 100 delivered, 0 duplicates, 0 in dead-letter**. Turning retries off makes the test fail.
+Measured result: 149 calls, 49 rejected, **100 of 100 delivered, 0 in dead-letter**. Turning retries off makes the test fail. It runs one worker and never crashes it, so it says nothing about duplicates; the crash case is covered by `tests/crashBeforeAck.test.ts`.
