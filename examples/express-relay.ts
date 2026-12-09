@@ -43,17 +43,27 @@ export function verifyInbound(rawBody: string, timestamp: string, nonce: string,
 
 const applied = new IdempotencyStore();
 const KEEP_IDS_MS = 7 * 24 * 60 * 60 * 1000; // longer than the whole retry window
+const MAX_SKEW_SEC = 300;
 
-/** Receiver side: apply each delivery id once, answer 2xx for repeats so the relay stops retrying. */
-export function handleInbound(headers: Record<string, string>, rawBody: string, apply: (body: string) => void): number {
-  if (!verifyInbound(rawBody, headers['x-timestamp'] ?? '', headers['x-nonce'] ?? '', headers['x-signature'] ?? '')) {
-    return 401;
-  }
-  const id = headers['x-webhook-id'] ?? '';
-  if (!id) return 400;
-  if (applied.seenKey(id)) return 200;
+/**
+ * Receiver side: apply each delivery once, answer 2xx for repeats so the relay stops retrying.
+ * Dedupe on x-nonce, which the signature covers (the relay sets it to the delivery id); an
+ * x-webhook-id that differs from it is refused, so a replay cannot pose as a new delivery.
+ */
+export function handleInbound(
+  headers: Record<string, string>,
+  rawBody: string,
+  apply: (body: string) => void,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): number {
+  const timestamp = headers['x-timestamp'] ?? '';
+  const nonce = headers['x-nonce'] ?? '';
+  if (!verifyInbound(rawBody, timestamp, nonce, headers['x-signature'] ?? '')) return 401;
+  if (!/^\d+$/.test(timestamp) || Math.abs(nowSec - Number(timestamp)) > MAX_SKEW_SEC) return 401;
+  if (!nonce || (headers['x-webhook-id'] ?? nonce) !== nonce) return 400;
+  if (applied.seenKey(nonce)) return 200;
   apply(rawBody);
-  applied.rememberKey(id, KEEP_IDS_MS);
+  applied.rememberKey(nonce, KEEP_IDS_MS);
   return 200;
 }
 
