@@ -1,18 +1,25 @@
 import { exponentialBackoffMs } from './backoff.js';
-import { signHmacSha256 } from './hmac.js';
+import { buildSignedPayload, signHmacSha256 } from './hmac.js';
 const DEFAULT_MAX_ATTEMPTS = 5;
-function signedHeaders(secret, body, now) {
+/** Sent on every attempt with the outbox message id. Receivers dedupe on it. */
+export const DELIVERY_ID_HEADER = 'x-webhook-id';
+/**
+ * The nonce is the outbox message id: stable across retries and redeliveries, and covered by the
+ * signature, so a receiver can dedupe on it. The timestamp still changes on every attempt.
+ */
+function signedHeaders(secret, messageId, body, now) {
     const timestamp = String(Math.floor(now / 1000));
-    const nonce = typeof globalThis.crypto?.randomUUID === 'function'
-        ? globalThis.crypto.randomUUID()
-        : `n_${now}`;
-    const payload = `${timestamp}.${nonce}.${body}`;
-    const signature = signHmacSha256(secret, payload);
+    const signature = signHmacSha256(secret, buildSignedPayload(body, timestamp, messageId));
     return {
         'x-timestamp': timestamp,
-        'x-nonce': nonce,
+        'x-nonce': messageId,
         'x-signature': signature,
     };
+}
+const RESERVED_HEADERS = new Set([DELIVERY_ID_HEADER, 'x-timestamp', 'x-nonce', 'x-signature']);
+/** Header names are case-insensitive, so `X-Webhook-Id` from a caller must not ride along next to ours. */
+function withoutReservedHeaders(headers) {
+    return Object.fromEntries(Object.entries(headers).filter(([name]) => !RESERVED_HEADERS.has(name.toLowerCase())));
 }
 export async function processOnce(options) {
     const { store, workerId, leaseMs, fetch, maxAttempts = DEFAULT_MAX_ATTEMPTS, now = Date.now(), hmacSecret, } = options;
@@ -24,28 +31,32 @@ export async function processOnce(options) {
         workerId,
         leaseUntil: claimed.leaseUntil ?? now + leaseMs,
     };
+    let response;
     try {
-        const authHeaders = hmacSecret ? signedHeaders(hmacSecret, claimed.body, now) : {};
-        const response = await fetch(claimed.targetUrl, {
+        const authHeaders = hmacSecret ? signedHeaders(hmacSecret, claimed.id, claimed.body, now) : {};
+        response = await fetch(claimed.targetUrl, {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',
-                ...claimed.headers,
+                ...withoutReservedHeaders(claimed.headers),
+                [DELIVERY_ID_HEADER]: claimed.id,
                 ...authHeaders,
             },
             body: claimed.body,
         });
-        if (response.ok) {
-            await store.markDelivered(claimed.id, fence);
-            return { outcome: 'delivered', messageId: claimed.id };
-        }
-        const error = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
-        return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence);
     }
     catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence);
     }
+    if (!response.ok) {
+        const error = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+        return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence);
+    }
+    // The receiver already has the message. If recording that fails, let the error surface and the
+    // lease expire: the message is redelivered with the same id instead of being counted as failed.
+    await store.markDelivered(claimed.id, fence);
+    return { outcome: 'delivered', messageId: claimed.id };
 }
 async function handleFailure(store, messageId, previousAttempts, error, maxAttempts, now, fence) {
     const attemptAfterFail = previousAttempts + 1;

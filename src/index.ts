@@ -24,6 +24,7 @@ export {
 } from './postgresOutbox.js';
 export {
   processOnce,
+  DELIVERY_ID_HEADER,
   type FetchLike,
   type ProcessOnceOptions,
   type ProcessOnceResult,

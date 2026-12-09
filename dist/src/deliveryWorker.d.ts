@@ -33,4 +33,6 @@ export type ProcessOnceResult = {
     messageId: string;
     attempt: number;
 };
+/** Sent on every attempt with the outbox message id. Receivers dedupe on it. */
+export declare const DELIVERY_ID_HEADER = "x-webhook-id";
 export declare function processOnce(options: ProcessOnceOptions): Promise<ProcessOnceResult>;

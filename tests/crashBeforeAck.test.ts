@@ -76,12 +76,15 @@ describe('worker crash between delivery and ack', () => {
 
   it('does not let a caller header override the delivery id', async () => {
     const store = new OutboxStore();
-    const msg = store.enqueue({ targetUrl: 'https://receiver.test/hook', body: '{}', headers: { 'x-webhook-id': 'spoofed' } }, 0);
+    const msg = store.enqueue({ targetUrl: 'https://receiver.test/hook', body: '{}', headers: { 'X-Webhook-Id': 'spoofed', 'x-tenant': 't1' } }, 0);
     const receiver = dedupingReceiver();
 
     await processOnce({ store, workerId: 'w1', leaseMs: LEASE_MS, fetch: receiver.fetch, now: 0 });
 
-    expect(receiver.received[0]!.headers['x-webhook-id']).toBe(msg.id);
+    const sent = receiver.received[0]!.headers;
+    expect(sent['x-webhook-id']).toBe(msg.id);
+    expect(sent['X-Webhook-Id']).toBeUndefined();
+    expect(sent['x-tenant']).toBe('t1');
   });
 });
 
