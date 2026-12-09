@@ -31,8 +31,14 @@ flowchart TB
 |--------|-----|
 | Lease fencing on deliver/fail | Stale workers cannot flip status after reclaim |
 | Optional `hmacSecret` on `processOnce` | Signed outbound when you need it |
-| At-least-once delivery | Receivers must dedupe |
+| At-least-once delivery | Receivers dedupe on the `x-webhook-id` header (stable across retries) |
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
+
+## Failure notes
+
+Each note covers one failure on the delivery path: how to reproduce it, the test, the fix, and what was left out.
+
+- [Worker crash between delivery and ack](docs/failure-notes/crash-between-delivery-and-ack.md)
 
 MIT · Hire via https://github.com/marchikx/marchikx/issues/new?template=hire.md
 
