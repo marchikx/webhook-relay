@@ -2,7 +2,7 @@
  * Minimal Express-shaped sketch (no express dependency): enqueue + processOnce loop.
  * Run after `npm run build` conceptually — copy into an Express route in real apps.
  */
-import { OutboxStore, processOnce, signHmacSha256 } from '../src/index.js';
+import { IdempotencyStore, OutboxStore, processOnce, verifyHmacSha256 } from '../src/index.js';
 
 const store = new OutboxStore();
 const secret = process.env.WEBHOOK_HMAC_SECRET ?? 'dev-secret';
@@ -37,8 +37,24 @@ export async function tickWorker(workerId = 'express-1'): Promise<string> {
 }
 
 export function verifyInbound(rawBody: string, timestamp: string, nonce: string, sig: string): boolean {
-  const expected = signHmacSha256(secret, `${timestamp}.${nonce}.${rawBody}`);
-  return expected === sig;
+  // Constant-time comparison; a plain === leaks how many leading characters matched.
+  return verifyHmacSha256(secret, rawBody, timestamp, nonce, sig);
+}
+
+const applied = new IdempotencyStore();
+const KEEP_IDS_MS = 7 * 24 * 60 * 60 * 1000; // longer than the whole retry window
+
+/** Receiver side: apply each delivery id once, answer 2xx for repeats so the relay stops retrying. */
+export function handleInbound(headers: Record<string, string>, rawBody: string, apply: (body: string) => void): number {
+  if (!verifyInbound(rawBody, headers['x-timestamp'] ?? '', headers['x-nonce'] ?? '', headers['x-signature'] ?? '')) {
+    return 401;
+  }
+  const id = headers['x-webhook-id'] ?? '';
+  if (!id) return 400;
+  if (applied.seenKey(id)) return 200;
+  apply(rawBody);
+  applied.rememberKey(id, KEEP_IDS_MS);
+  return 200;
 }
 
 if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}`) {
