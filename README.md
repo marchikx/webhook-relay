@@ -4,7 +4,7 @@
 
 **Who:** teams that emit or forward webhooks and cannot afford silent loss.  
 **When:** after you’ve outgrown fire-and-forget `fetch` on the request thread.  
-**Proof:** press “Fail a webhook” on https://marchikx.github.io/ops-hq-demo/ — same `OutboxStore` + `processOnce`.
+**See it:** press “Fail a webhook” on https://marchikx.github.io/ops-hq-demo/ — same `OutboxStore` + `processOnce`.
 
 Accept events with **202**, put them in an outbox, deliver with leases, exponential backoff, dead-letter, optional outbound HMAC, and lease fencing so a stale worker cannot corrupt status.
 
@@ -40,7 +40,7 @@ Each note covers one failure on the delivery path: how to reproduce it, the test
 
 - [Worker crash between delivery and ack](docs/failure-notes/crash-between-delivery-and-ack.md)
 
-MIT · Hire via https://github.com/marchikx/marchikx/issues/new?template=hire.md
+MIT — see [LICENSE](LICENSE).
 
 ## Soak check: flaky receiver
 
