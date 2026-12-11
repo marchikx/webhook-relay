@@ -40,9 +40,9 @@ Each note covers one failure on the delivery path: how to reproduce it, the test
 
 - [Worker crash between delivery and ack](docs/failure-notes/crash-between-delivery-and-ack.md)
 
-MIT — see [LICENSE](LICENSE).
-
 ## Soak check: flaky receiver
 
 `npx vitest run tests/flakyReceiver.soak.test.ts` sends 100 webhooks to a receiver that rejects every third call with 503.
 Measured result: 149 calls, 49 rejected, **100 of 100 delivered, 0 in dead-letter**. Turning retries off makes the test fail. It runs one worker and never crashes it, so it says nothing about duplicates; the crash case is covered by `tests/crashBeforeAck.test.ts`.
+
+MIT — see [LICENSE](LICENSE).
