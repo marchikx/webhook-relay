@@ -5,7 +5,11 @@
 import { IdempotencyStore, OutboxStore, processOnce, verifyHmacSha256 } from '../src/index.js';
 
 const store = new OutboxStore();
-const secret = process.env.WEBHOOK_HMAC_SECRET ?? 'dev-secret';
+function hmacSecret(): string {
+  const value = process.env.WEBHOOK_HMAC_SECRET;
+  if (!value) throw new Error('WEBHOOK_HMAC_SECRET is not set');
+  return value;
+}
 
 export function enqueueEvent(targetUrl: string, body: unknown): string {
   const raw = JSON.stringify(body);
@@ -22,7 +26,7 @@ export async function tickWorker(workerId = 'express-1'): Promise<string> {
     store,
     workerId,
     leaseMs: 15_000,
-    hmacSecret: secret,
+    hmacSecret: hmacSecret(),
     fetch: async (url, init) => {
       // Replace with global fetch in Node 18+
       const res = await fetch(url, {
@@ -38,7 +42,7 @@ export async function tickWorker(workerId = 'express-1'): Promise<string> {
 
 export function verifyInbound(rawBody: string, timestamp: string, nonce: string, sig: string): boolean {
   // Constant-time comparison; a plain === leaks how many leading characters matched.
-  return verifyHmacSha256(secret, rawBody, timestamp, nonce, sig);
+  return verifyHmacSha256(hmacSecret(), rawBody, timestamp, nonce, sig);
 }
 
 const applied = new IdempotencyStore();

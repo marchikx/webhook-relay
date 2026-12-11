@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { handleInbound } from '../examples/express-relay.js';
 import { signHmacSha256 } from '../src/hmac.js';
 
-const secret = process.env.WEBHOOK_HMAC_SECRET ?? 'dev-secret';
+const secret = 'test-secret';
+process.env.WEBHOOK_HMAC_SECRET = secret;
 
 function signedHeaders(id: string, body: string): Record<string, string> {
   const timestamp = String(Math.floor(Date.now() / 1000));
