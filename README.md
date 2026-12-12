@@ -9,9 +9,11 @@
 Accept events with **202**, put them in an outbox, deliver with leases, exponential backoff, dead-letter, optional outbound HMAC, and lease fencing so a stale worker cannot corrupt status.
 
 ```bash
-git clone https://github.com/marchikx/webhook-relay
-cd webhook-relay && make verify
+npm ci
+npm run verify          # typecheck, then tests (`make verify` runs the same)
 ```
+
+The Postgres tests are skipped without a database; CI runs them against Postgres 16 (`TEST_DATABASE_URL=postgresql://… npm run verify`).
 
 See `examples/express-relay.ts` for a 5-minute wiring sketch.
 
