@@ -36,7 +36,7 @@ flowchart TB
 | At-least-once delivery | Receivers dedupe on the delivery id: `x-nonce` when HMAC is on (covered by the signature), `x-webhook-id` otherwise. Both stay the same across retries; see `examples/express-relay.ts` |
 | Receiver timeout | Each attempt gives up after `timeoutMs` (default: half the lease) and aborts the request, so it ends while the worker still holds the lease and no second worker sends the same message |
 | Permanent failures | 4xx other than 408 and 429 goes straight to dead-letter: resending a request the receiver rejected does not help |
-| `Retry-After` | On any retryable failure the next attempt waits at least the seconds the receiver asked for |
+| `Retry-After` | On any retryable failure the next attempt waits at least the seconds the receiver asked for, capped at the 12-hour backoff ceiling |
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
 
 Not covered: pruning delivered rows (the schema has no delivery timestamp, so add one or delete `status = 'delivered'` rows on your own schedule), and the HTTP-date form of `Retry-After`.
