@@ -39,7 +39,7 @@ flowchart TB
 | `Retry-After` | On any retryable failure the next attempt waits at least the seconds the receiver asked for |
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
 
-Not covered: pruning delivered rows (add a scheduled `DELETE` on `delivered_at` in your database), and the HTTP-date form of `Retry-After`.
+Not covered: pruning delivered rows (the schema has no delivery timestamp, so add one or delete `status = 'delivered'` rows on your own schedule), and the HTTP-date form of `Retry-After`.
 
 ## Failure notes
 
