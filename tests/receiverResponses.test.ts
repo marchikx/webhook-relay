@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { processOnce, type FetchLike } from '../src/deliveryWorker.js';
 import { OutboxStore } from '../src/outbox.js';
-import { exponentialBackoffMs } from '../src/backoff.js';
+import { DEFAULT_BACKOFF_CAP_MS, exponentialBackoffMs } from '../src/backoff.js';
 
 const NOW = 5_000_000;
 
@@ -93,5 +93,18 @@ describe('Retry-After', () => {
 
     expect(result.outcome).toBe('retry');
     if (result.outcome === 'retry') expect(result.nextAttemptAt).toBe(NOW + exponentialBackoffMs(1));
+  });
+
+  it.each(['999999999999999999999', '86400000'])('caps Retry-After %s at the longest backoff', async (value) => {
+    const store = storeWithOne();
+    const fetch: FetchLike = async () => ({ ok: false, status: 503, headers: { get: () => value } });
+
+    const result = await processOnce({ store, workerId: 'w1', leaseMs: 30_000, fetch, now: NOW });
+
+    expect(result.outcome).toBe('retry');
+    if (result.outcome === 'retry') {
+      expect(Number.isSafeInteger(result.nextAttemptAt)).toBe(true);
+      expect(result.nextAttemptAt).toBeLessThanOrEqual(NOW + DEFAULT_BACKOFF_CAP_MS);
+    }
   });
 });

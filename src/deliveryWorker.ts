@@ -1,4 +1,4 @@
-import { exponentialBackoffMs } from './backoff.js';
+import { DEFAULT_BACKOFF_CAP_MS, exponentialBackoffMs } from './backoff.js';
 import { buildSignedPayload, signHmacSha256 } from './hmac.js';
 import type { LeaseFence, OutboxRepository } from './outbox.js';
 
@@ -44,8 +44,9 @@ function isPermanentFailure(status: number): boolean {
 /** Retry-After in seconds (the HTTP-date form is not used by webhook receivers in practice). */
 function retryAfterMs(response: Awaited<ReturnType<FetchLike>>): number | undefined {
   const raw = response.headers?.get('retry-after')?.trim();
-  if (!raw || !/^\d+$/.test(raw)) return undefined;
-  return Number(raw) * 1000;
+  if (!raw || !/^\d{1,9}$/.test(raw)) return undefined;
+  // A receiver cannot park a message for longer than our own longest backoff.
+  return Math.min(Number(raw) * 1000, DEFAULT_BACKOFF_CAP_MS);
 }
 
 class DeliveryTimeoutError extends Error {
