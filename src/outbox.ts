@@ -31,14 +31,15 @@ type Awaitable<T> = T | Promise<T>;
 /** What the delivery worker needs; implemented by `OutboxStore` (memory) and `PostgresOutboxStore`. */
 export interface OutboxRepository {
   claimWithLease(workerId: string, leaseMs: number, now?: number): Awaitable<OutboxMessage | null>;
-  markDelivered(id: string, fence?: LeaseFence): Awaitable<void>;
+  /** Returns false when the fence no longer matches (another worker holds the message). */
+  markDelivered(id: string, fence?: LeaseFence): Awaitable<boolean | void>;
   markFailed(
     id: string,
     error: string,
     nextAttemptAt: number,
     moveToDeadLetter: boolean,
     fence?: LeaseFence,
-  ): Awaitable<void>;
+  ): Awaitable<boolean | void>;
 }
 
 function createId(): string {
@@ -52,8 +53,13 @@ export class OutboxStore implements OutboxRepository {
   private readonly messages = new Map<string, OutboxMessage>();
   private readonly deadLetters = new Map<string, OutboxMessage>();
 
+  /** Idempotent on `id`: re-enqueueing an existing id returns the stored message unchanged. */
   enqueue(input: EnqueueInput, now: number = Date.now()): OutboxMessage {
     const id = input.id ?? createId();
+    const existing = this.messages.get(id) ?? this.deadLetters.get(id);
+    if (existing) {
+      return { ...existing };
+    }
     const message: OutboxMessage = {
       id,
       targetUrl: input.targetUrl,
@@ -103,18 +109,19 @@ export class OutboxStore implements OutboxRepository {
     return message.leasedBy === fence.workerId && message.leaseUntil === fence.leaseUntil;
   }
 
-  markDelivered(id: string, fence?: LeaseFence): void {
+  markDelivered(id: string, fence?: LeaseFence): boolean {
     const message = this.messages.get(id);
     if (!message) {
-      return;
+      return false;
     }
     if (!this.assertFence(message, fence)) {
-      return;
+      return false;
     }
     message.status = 'delivered';
     message.leasedBy = undefined;
     message.leaseUntil = undefined;
     message.lastError = undefined;
+    return true;
   }
 
   markFailed(
@@ -123,13 +130,13 @@ export class OutboxStore implements OutboxRepository {
     nextAttemptAt: number,
     moveToDeadLetter: boolean,
     fence?: LeaseFence,
-  ): void {
+  ): boolean {
     const message = this.messages.get(id);
     if (!message) {
-      return;
+      return false;
     }
     if (!this.assertFence(message, fence)) {
-      return;
+      return false;
     }
     message.attemptCount += 1;
     message.lastError = error;
@@ -141,11 +148,23 @@ export class OutboxStore implements OutboxRepository {
       message.nextAttemptAt = nextAttemptAt;
       this.deadLetters.set(id, { ...message });
       this.messages.delete(id);
-      return;
+      return true;
     }
 
     message.status = 'pending';
     message.nextAttemptAt = nextAttemptAt;
+    return true;
+  }
+
+  /** Sends a dead message again: back to pending, due now, with a fresh attempt count. */
+  redrive(id: string, now: number = Date.now()): boolean {
+    const dead = this.deadLetters.get(id);
+    if (!dead) {
+      return false;
+    }
+    this.deadLetters.delete(id);
+    this.messages.set(id, { ...dead, status: 'pending', attemptCount: 0, nextAttemptAt: now });
+    return true;
   }
 
   listDeadLetters(): OutboxMessage[] {

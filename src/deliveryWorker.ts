@@ -32,7 +32,9 @@ export type ProcessOnceResult =
   | { outcome: 'idle' }
   | { outcome: 'delivered'; messageId: string }
   | { outcome: 'retry'; messageId: string; attempt: number; nextAttemptAt: number }
-  | { outcome: 'dead'; messageId: string; attempt: number };
+  | { outcome: 'dead'; messageId: string; attempt: number }
+  /** The lease ran out mid-attempt and another worker owns the message; nothing was recorded. */
+  | { outcome: 'lease-lost'; messageId: string };
 
 const DEFAULT_MAX_ATTEMPTS = 5;
 
@@ -161,7 +163,9 @@ export async function processOnce(
 
   // The receiver already has the message. If recording that fails, let the error surface and the
   // lease expire: the message is redelivered with the same id instead of being counted as failed.
-  await store.markDelivered(claimed.id, fence);
+  if ((await store.markDelivered(claimed.id, fence)) === false) {
+    return { outcome: 'lease-lost', messageId: claimed.id };
+  }
   return { outcome: 'delivered', messageId: claimed.id };
 }
 
@@ -178,7 +182,9 @@ async function handleFailure(
   const attemptAfterFail = previousAttempts + 1;
   const moveToDeadLetter = permanent || attemptAfterFail >= maxAttempts;
   const nextAttemptAt = now + Math.max(exponentialBackoffMs(attemptAfterFail), minDelayMs ?? 0);
-  await store.markFailed(messageId, error, nextAttemptAt, moveToDeadLetter, fence);
+  if ((await store.markFailed(messageId, error, nextAttemptAt, moveToDeadLetter, fence)) === false) {
+    return { outcome: 'lease-lost', messageId };
+  }
 
   if (moveToDeadLetter) {
     return { outcome: 'dead', messageId, attempt: attemptAfterFail };

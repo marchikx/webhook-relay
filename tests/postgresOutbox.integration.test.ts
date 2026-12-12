@@ -75,4 +75,29 @@ describe.skipIf(!url)('PostgresOutboxStore (real Postgres)', () => {
     expect(dead[0]).toMatchObject({ id: 'poison', attemptCount: 3, lastError: 'HTTP 503 Unavailable' });
     expect(await store.claimWithLease('w', 30_000, now + 10 ** 9)).toBeNull();
   });
+
+  it('redrive sends a dead message again with a fresh attempt count', async () => {
+    const now = 3_000_000;
+    await store.enqueue({ id: 'dead-1', targetUrl: 'https://hooks.example.com', body: '{}' }, now);
+    const claimed = await store.claimWithLease('w', 30_000, now);
+    await store.markFailed('dead-1', 'HTTP 410', now, true, { workerId: 'w', leaseUntil: claimed!.leaseUntil! });
+
+    expect(await store.redrive('dead-1', now + 1)).toBe(true);
+    expect(await store.redrive('dead-1', now + 2)).toBe(false);
+    expect(await store.listDeadLetters()).toHaveLength(0);
+    expect(await store.claimWithLease('w', 30_000, now + 2)).toMatchObject({ id: 'dead-1', attemptCount: 0 });
+  });
+
+  it('a worker whose lease was taken reports lease-lost, not delivered', async () => {
+    const now = 4_000_000;
+    await store.enqueue({ id: 'slow-1', targetUrl: 'https://hooks.example.com', body: '{}' }, now);
+    const fetch: FetchLike = async () => {
+      await store.claimWithLease('fast', 1_000, now + 5_000);
+      return { ok: true, status: 200 };
+    };
+
+    const result = await processOnce({ store, workerId: 'slow', leaseMs: 1_000, now, fetch });
+
+    expect(result).toEqual({ outcome: 'lease-lost', messageId: 'slow-1' });
+  });
 });

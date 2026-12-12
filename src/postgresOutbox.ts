@@ -119,22 +119,23 @@ export class PostgresOutboxStore {
     return rows[0] ? toMessage(rows[0]) : undefined;
   }
 
-  async markDelivered(id: string, fence?: LeaseFence): Promise<void> {
+  async markDelivered(id: string, fence?: LeaseFence): Promise<boolean> {
     if (fence) {
-      await this.db.query(
+      const { rowCount } = await this.db.query(
         `UPDATE outbox_messages
             SET status = 'delivered', leased_by = NULL, lease_until = NULL, last_error = NULL
           WHERE id = $1 AND leased_by = $2 AND lease_until = $3`,
         [id, fence.workerId, fence.leaseUntil],
       );
-      return;
+      return rowCount !== 0;
     }
-    await this.db.query(
+    const { rowCount } = await this.db.query(
       `UPDATE outbox_messages
           SET status = 'delivered', leased_by = NULL, lease_until = NULL, last_error = NULL
         WHERE id = $1`,
       [id],
     );
+    return rowCount !== 0;
   }
 
   async markFailed(
@@ -143,9 +144,9 @@ export class PostgresOutboxStore {
     nextAttemptAt: number,
     moveToDeadLetter: boolean,
     fence?: LeaseFence,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (fence) {
-      await this.db.query(
+      const { rowCount } = await this.db.query(
         `UPDATE outbox_messages
             SET attempt_count = attempt_count + 1,
                 last_error = $2,
@@ -156,9 +157,9 @@ export class PostgresOutboxStore {
           WHERE id = $1 AND leased_by = $5 AND lease_until = $6`,
         [id, error, nextAttemptAt, moveToDeadLetter, fence.workerId, fence.leaseUntil],
       );
-      return;
+      return rowCount !== 0;
     }
-    await this.db.query(
+    const { rowCount } = await this.db.query(
       `UPDATE outbox_messages
           SET attempt_count = attempt_count + 1,
               last_error = $2,
@@ -169,6 +170,18 @@ export class PostgresOutboxStore {
         WHERE id = $1`,
       [id, error, nextAttemptAt, moveToDeadLetter],
     );
+    return rowCount !== 0;
+  }
+
+  /** Sends a dead message again: back to pending, due now, with a fresh attempt count. */
+  async redrive(id: string, now: number = Date.now()): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `UPDATE outbox_messages
+          SET status = 'pending', attempt_count = 0, next_attempt_at = $2
+        WHERE id = $1 AND status = 'dead'`,
+      [id, now],
+    );
+    return rowCount !== 0;
   }
 
   async listDeadLetters(): Promise<OutboxMessage[]> {

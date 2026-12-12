@@ -31,11 +31,13 @@ flowchart TB
 
 | Choice | Why |
 |--------|-----|
-| Lease fencing on deliver/fail | Stale workers cannot flip status after reclaim |
+| Lease fencing on deliver/fail | Stale workers cannot flip status after reclaim; such a worker gets `outcome: 'lease-lost'` instead of a false `delivered` |
+| Idempotent enqueue | Re-enqueueing an id that exists (pending, delivered or dead) returns the stored row unchanged, in memory and in Postgres |
+| Redrive | `store.redrive(id)` puts a dead message back to pending with a fresh attempt count, for a person who fixed the receiver |
 | Optional `hmacSecret` on `processOnce` | Signed outbound when you need it |
 | At-least-once delivery | Receivers dedupe on the delivery id: `x-nonce` when HMAC is on (covered by the signature), `x-webhook-id` otherwise. Both stay the same across retries; see `examples/express-relay.ts` |
 | Receiver timeout | Each attempt gives up after `timeoutMs` (default: half the lease) and aborts the request, so it ends while the worker still holds the lease and no second worker sends the same message |
-| Permanent failures | 4xx other than 408 and 429 goes straight to dead-letter: resending a request the receiver rejected does not help |
+| Permanent failures | 4xx other than 408 and 429 goes straight to dead-letter: resending a request the receiver rejected does not help. A receiver that answers 404 or 401 during its own deploy therefore dead-letters events; redrive them once it is back |
 | `Retry-After` | On any retryable failure the next attempt waits at least the seconds the receiver asked for, capped at the 12-hour backoff ceiling |
 | `pg` as optional adapter surface | Memory store for tests; Postgres schema included |
 
