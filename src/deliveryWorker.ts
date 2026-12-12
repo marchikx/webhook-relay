@@ -4,8 +4,13 @@ import type { LeaseFence, OutboxRepository } from './outbox.js';
 
 export type FetchLike = (
   input: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string },
-) => Promise<{ ok: boolean; status: number; statusText?: string }>;
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{
+  ok: boolean;
+  status: number;
+  statusText?: string;
+  headers?: { get(name: string): string | null };
+}>;
 
 export type ProcessOnceOptions = {
   store: OutboxRepository;
@@ -16,6 +21,11 @@ export type ProcessOnceOptions = {
   now?: number;
   /** When set, outbound POSTs include X-Signature / X-Timestamp / X-Nonce HMAC headers. */
   hmacSecret?: string;
+  /**
+   * How long to wait for the receiver. Defaults to half the lease, so the attempt always ends
+   * while this worker still holds the message and no other worker can send it a second time.
+   */
+  timeoutMs?: number;
 };
 
 export type ProcessOnceResult =
@@ -25,6 +35,46 @@ export type ProcessOnceResult =
   | { outcome: 'dead'; messageId: string; attempt: number };
 
 const DEFAULT_MAX_ATTEMPTS = 5;
+
+/** 4xx means the request itself is wrong; sending it again will not help. 408 and 429 are the exceptions. */
+function isPermanentFailure(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** Retry-After in seconds (the HTTP-date form is not used by webhook receivers in practice). */
+function retryAfterMs(response: Awaited<ReturnType<FetchLike>>): number | undefined {
+  const raw = response.headers?.get('retry-after')?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  return Number(raw) * 1000;
+}
+
+class DeliveryTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`timeout after ${ms} ms`);
+  }
+}
+
+/** Aborts the request and stops waiting even if the fetch implementation ignores the signal. */
+async function fetchWithTimeout(
+  fetch: FetchLike,
+  url: string,
+  init: NonNullable<Parameters<FetchLike>[1]>,
+  timeoutMs: number,
+): Promise<Awaited<ReturnType<FetchLike>>> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new DeliveryTimeoutError(timeoutMs));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([fetch(url, { ...init, signal: controller.signal }), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Sent on every attempt with the outbox message id. Receivers dedupe on it. */
 export const DELIVERY_ID_HEADER = 'x-webhook-id';
@@ -63,6 +113,7 @@ export async function processOnce(
     maxAttempts = DEFAULT_MAX_ATTEMPTS,
     now = Date.now(),
     hmacSecret,
+    timeoutMs = Math.floor(options.leaseMs / 2),
   } = options;
 
   const claimed = await store.claimWithLease(workerId, leaseMs, now);
@@ -78,16 +129,21 @@ export async function processOnce(
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     const authHeaders = hmacSecret ? signedHeaders(hmacSecret, claimed.id, claimed.body, now) : {};
-    response = await fetch(claimed.targetUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...withoutReservedHeaders(claimed.headers),
-        [DELIVERY_ID_HEADER]: claimed.id,
-        ...authHeaders,
+    response = await fetchWithTimeout(
+      fetch,
+      claimed.targetUrl,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...withoutReservedHeaders(claimed.headers),
+          [DELIVERY_ID_HEADER]: claimed.id,
+          ...authHeaders,
+        },
+        body: claimed.body,
       },
-      body: claimed.body,
-    });
+      timeoutMs,
+    );
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence);
@@ -95,7 +151,11 @@ export async function processOnce(
 
   if (!response.ok) {
     const error = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
-    return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence);
+    const permanent = isPermanentFailure(response.status);
+    return handleFailure(store, claimed.id, claimed.attemptCount, error, maxAttempts, now, fence, {
+      permanent,
+      minDelayMs: retryAfterMs(response),
+    });
   }
 
   // The receiver already has the message. If recording that fails, let the error surface and the
@@ -112,10 +172,11 @@ async function handleFailure(
   maxAttempts: number,
   now: number,
   fence: LeaseFence,
+  { permanent = false, minDelayMs }: { permanent?: boolean; minDelayMs?: number } = {},
 ): Promise<ProcessOnceResult> {
   const attemptAfterFail = previousAttempts + 1;
-  const moveToDeadLetter = attemptAfterFail >= maxAttempts;
-  const nextAttemptAt = now + exponentialBackoffMs(attemptAfterFail);
+  const moveToDeadLetter = permanent || attemptAfterFail >= maxAttempts;
+  const nextAttemptAt = now + Math.max(exponentialBackoffMs(attemptAfterFail), minDelayMs ?? 0);
   await store.markFailed(messageId, error, nextAttemptAt, moveToDeadLetter, fence);
 
   if (moveToDeadLetter) {
