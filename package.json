@@ -1,6 +1,6 @@
 {
   "name": "webhook-relay",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Transactional webhook delivery with outbox, leases, backoff, DLQ, HMAC",
   "keywords": [
     "webhook",
