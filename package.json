@@ -1,5 +1,5 @@
 {
-  "name": "webhook-relay",
+  "name": "@xmarchik/webhook-relay",
   "version": "1.1.2",
   "description": "Transactional webhook delivery with outbox, leases, backoff, DLQ, HMAC",
   "keywords": [

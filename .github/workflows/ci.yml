@@ -37,4 +37,4 @@ jobs:
       - name: Tarball holds only dist, README and LICENSE
         run: node scripts/check-pack.mjs
       - name: Package entry point resolves
-        run: node --input-type=module -e "const m = await import('webhook-relay'); if (!Object.keys(m).length) process.exit(1)"
+        run: node --input-type=module -e "const m = await import('@xmarchik/webhook-relay'); if (!Object.keys(m).length) process.exit(1)"

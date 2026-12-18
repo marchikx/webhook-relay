@@ -1,5 +1,7 @@
 # webhook-relay — stop vanishing webhooks
 
+**Package name:** `@xmarchik/webhook-relay`. npm rejects publishing the unscoped name `webhook-relay` (403 from the registry, no package of that name exists), so this one is published under the owner's scope. The GitHub repository keeps its name.
+
 [![CI](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml)
 
 **Who:** teams that emit or forward webhooks and cannot afford silent loss.  
