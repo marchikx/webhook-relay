@@ -2,7 +2,11 @@
 
 **Package name:** `@xmarchik/webhook-relay`. npm rejects publishing the unscoped name `webhook-relay` (403 from the registry, no package of that name exists), so this one is published under the owner's scope. The GitHub repository keeps its name.
 
-[![CI](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml)
+[![CI](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/marchikx/webhook-relay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@xmarchik/webhook-relay.svg)](https://www.npmjs.com/package/@xmarchik/webhook-relay)
+
+```bash
+npm install @xmarchik/webhook-relay
+```
 
 **Who:** teams that emit or forward webhooks and cannot afford silent loss.  
 **When:** after you’ve outgrown fire-and-forget `fetch` on the request thread.  
